@@ -4,6 +4,33 @@ import time
 import sib_api_v3_sdk
 from sib_api_v3_sdk.rest import ApiException
 
+# --- winback one-shot hook: fires only when winback_pending.json exists ---
+# Claims the batch first (removes pending from the repo and pushes) so it can
+# never fire twice; sends only if the claim push succeeds. Results are
+# committed back with hashed emails (no customer emails in git).
+import shutil as _shutil
+import subprocess as _sp
+import sys as _sys
+if os.path.exists('winback_pending.json'):
+    try:
+        _shutil.copy('winback_pending.json', '/tmp/winback_pending.json')
+        _sp.run(['git', 'config', '--global', 'user.name', 'github-actions'], check=False)
+        _sp.run(['git', 'config', '--global', 'user.email', 'github-actions@github.com'], check=False)
+        _rm = _sp.run(['git', 'rm', '-f', 'winback_pending.json'], check=False)
+        _cm = _sp.run(['git', 'commit', '-m', 'winback claim'], check=False)
+        _ps = _sp.run(['git', 'push'], check=False)
+        if _rm.returncode == 0 and _cm.returncode == 0 and _ps.returncode == 0:
+            _env = dict(os.environ, WINBACK_PENDING='/tmp/winback_pending.json')
+            _sp.run([_sys.executable, 'winback_send.py'], check=False, env=_env)
+            _sp.run(['git', 'add', 'winback_results.json'], check=False)
+            _sp.run(['git', 'commit', '-m', 'winback results'], check=False)
+            _sp.run(['git', 'push'], check=False)
+        else:
+            print('winback claim failed; batch skipped to avoid duplicate sends')
+    except Exception as _e:
+        print(f'winback hook error: {_e}')
+# --- end winback hook ---
+
 # 1. 配置 Brevo (自动从 GitHub Secret 获取 API Key)
 configuration = sib_api_v3_sdk.Configuration()
 configuration.api_key['api-key'] = os.getenv('BREVO_API_KEY')
